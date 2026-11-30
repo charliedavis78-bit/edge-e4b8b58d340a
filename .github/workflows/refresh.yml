@@ -6,7 +6,12 @@ on:
     - cron: "*/15 21-23,0-5 * * *"
     # Daytime too (9 AM to 3 PM Central in winter), so afternoon and Sunday games are graded against fresh odds.
     - cron: "7,37 15-20 * * *"
-  workflow_dispatch: {}   # lets you press "Run workflow" by hand
+  workflow_dispatch:       # lets you press "Run workflow" by hand
+    inputs:
+      test_second_try:
+        description: "Test only: make the first publish fail so the second try runs"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -99,6 +104,9 @@ jobs:
         name: Publish the page
         continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          # The test asks for a page that was never uploaded, the same "no page found" failure the second try is for.
+          artifact_name: ${{ inputs.test_second_try && 'test-no-such-page' || 'github-pages' }}
       - name: Wait before the second try
         if: steps.deploy.outcome == 'failure'
         run: sleep 60
