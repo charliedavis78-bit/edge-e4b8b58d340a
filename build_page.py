@@ -13,7 +13,7 @@ from pathlib import Path
 from injuries import team_notes
 from injuries import team_impact
 import track
-from model import find_picks, load
+from model import MAX_DOG, MAX_FAV, MAX_STAKE, find_picks, load
 
 HERE = Path(__file__).parent
 DB = HERE / "data" / "games.db"
@@ -58,6 +58,7 @@ def build(bankroll):
     pulled = con.execute("SELECT max(pulled_at) FROM games").fetchone()[0]
     tr = track.results(con)
     return {"track": tr, "pulled": pulled, "today": days[0], "tomorrow": days[1], "bankroll": bankroll,
+            "limits": {"max_dog": MAX_DOG, "max_fav": MAX_FAV, "max_stake": MAX_STAKE},
             "games": games, "picks": picks}
 
 

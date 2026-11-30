@@ -66,6 +66,15 @@ details p { margin: 4px 0 0; }
 .stake-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .stake input { font: 500 22px var(--f-mono); width: 7.5em; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
 .stake input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bet { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 10px; }
+.bet label { font-weight: 600; font-size: 13px; display: grid; gap: 4px; min-width: 0; }
+.bet select, .bet input { font: 500 16px var(--f-body); width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.bet select:focus-visible, .bet input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bet-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.bet-out { display: grid; gap: 8px; }
+.bet-out .stat { background: var(--bg); border: 1px solid var(--line); }
+.bet-out ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.verdict.no { color: var(--warn); }
 .verdict { font-family: var(--f-display); font-size: 15px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
 .pay { background: var(--good-bg); border-radius: 6px; padding: 8px 10px; font-size: 14px; }
 .pay b { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
@@ -89,6 +98,20 @@ details p { margin: 4px 0 0; }
   <section class="sec" id="picks-sec">
     <div class="sec-head"><h2>Who to bet on</h2><span class="note" id="picks-note"></span></div>
     <div class="list" id="picks"></div>
+  </section>
+
+  <section class="sec" id="bet-sec">
+    <div class="sec-head"><h2>Check my bet</h2><span class="note">Reasons not to make a bet you have in mind.</span></div>
+    <div class="bet">
+      <label for="bet-game">Game<select id="bet-game"></select></label>
+      <label for="bet-team">Team to win<select id="bet-team"></select></label>
+      <div class="bet-two">
+        <label for="bet-odds">Odds you can get<input id="bet-odds" type="text" inputmode="text" autocomplete="off" placeholder="-110 or +136"></label>
+        <label for="bet-bank">Your total betting money ($)<input id="bet-bank" type="number" inputmode="decimal" min="1" step="1" placeholder="Optional"></label>
+      </div>
+      <div class="note">Uses the bet amount at the top of the page. Nothing you type is sent anywhere; your betting money is remembered only in this browser.</div>
+      <div class="bet-out" id="bet-out" aria-live="polite"></div>
+    </div>
   </section>
 
   <section class="sec" id="check-sec">
@@ -245,7 +268,7 @@ $("stake").addEventListener("input", (e) => {
   const v = parseFloat(e.target.value);
   state.stake = v > 0 ? v : 0;
   try { if (v > 0) localStorage.setItem("edge-stake", String(v)); } catch (err) {}
-  stakeNote(); renderPicks(); renderGames();
+  stakeNote(); renderPicks(); renderGames(); renderBet();
 });
 function renderCheck() {
   const L = (D.track && D.track.leagues) || {}, el = $("check");
@@ -265,6 +288,96 @@ function renderCheck() {
       '<div class="note">' + graded + rep + "</div></div>";
   }).join("") + '<div class="note">A league gets picks only after ' + R.min_graded + " finished games predicted live (from Nov 12 on), and only if the model clearly beats the odds on games it had not seen yet. Until then, passing is the right call.</div>";
 }
+// ---- Check my bet: reasons not to bet. Never calls a bet good: only a league that passed the proof lock can show a lean.
+const bet = { id: "", team: "", odds: "", bank: 0, own: false };
+try { const b = parseFloat(localStorage.getItem("edge-bank")); if (b > 0) bet.bank = b; } catch (e) {}
+// American odds must be -100 or lower, or +100 or higher. Returns a number, or null if it is not real odds.
+function parseOdds(s) {
+  const t = String(s ?? "").trim().replace(/\u2212/g, "-").toUpperCase();
+  if (t === "EVEN" || t === "EV") return 100;
+  if (!/^[+-]?\d+(\.\d+)?$/.test(t)) return null;
+  const n = parseFloat(t);
+  return Math.abs(n) >= 100 ? n : null;
+}
+const payRate = (o) => o > 0 ? 1 + o / 100 : 1 + 100 / Math.abs(o); // total back per $1 bet
+const pct = (x) => (100 * x).toFixed(1) + "%";
+const betOpen = (g) => !g.done && hasML(g) && (!g.status || g.status === "Scheduled") && Date.parse(g.start) > Date.now();
+// All the numbers and warnings for one bet. o: odds offered; homeSide: is the team at home; stake, bank in dollars (bank 0 = not given).
+function checkBet(g, homeSide, o, stake, bank) {
+  const L = D.limits, ph = 1 / payRate(parseFloat(g.hml)), pa = 1 / payRate(parseFloat(g.aml));
+  const fair = (homeSide ? ph : pa) / (ph + pa), need = 1 / payRate(o), avg = fair * payRate(o) - 1;
+  const lg = ((D.track && D.track.leagues) || {})[g.league], proven = !!(lg && lg.proven);
+  const team = homeSide ? g.home : g.away, lean = D.picks.some((p) => p.game === g.id && p.team === team && payRate(o) >= payRate(parseFloat(p.odds)));
+  const w = [];
+  if (!proven) w.push("No proven edge in " + g.league + ": " + (lg && lg.n ? "after " + lg.n + " graded games the app has not shown it can beat these odds." : "the app has not graded enough games to know."));
+  else if (!lean) w.push("The app does not lean toward this team at these odds.");
+  if (avg < 0) w.push("On average this bet loses about " + money(-avg * 100) + " per $100 bet" + (stake > 0 ? " (about " + money(-avg * stake) + " on " + money(stake) + ")" : "") + ", because the sportsbook keeps a cut.");
+  else w.push("Check those odds: they are better than the fair price here, and this page's odds for " + team + " are " + (homeSide ? g.hml : g.aml) + ". Usually that means a typo, an old line or news the page has not seen. It does not make this a good bet.");
+  if (o > L.max_dog) w.push("Long shot: past +" + L.max_dog + ". At the odds shown this team loses about " + Math.round(100 * (1 - fair)) + " times in 100.");
+  if (o < L.max_fav) w.push("Heavy favorite: past " + L.max_fav + ". You risk " + money(Math.abs(o)) + " to win $100.00, and one loss wipes out about " + Math.round(Math.abs(o) / 100) + " wins.");
+  if (bank > 0 && stake > L.max_stake * bank) w.push("Too big: " + money(stake) + " is " + pct(stake / bank) + " of your betting money. The app's limit is " + pct(L.max_stake) + ", or " + money(L.max_stake * bank) + ".");
+  if (bank > 0 && stake > bank) w.push("This is more than all your betting money.");
+  const age = (Date.now() - Date.parse(D.pulled)) / 60000;
+  if (age > 90) w.push("These odds are " + Math.round(age / 60) + " hours old. Check the current price first.");
+  const out = homeSide ? g.inj.home : g.inj.away;
+  if (g.league.startsWith("NCAA")) w.push("No injury data for college games. Check team news.");
+  else if (out && out.length) w.push(out.length + " " + team + " player" + (out.length > 1 ? "s are" : " is") + " listed out or uncertain.");
+  if (g.league === "NFL") w.push("Check the quarterback news. The app does not adjust for it.");
+  return { fair, need, avg, proven, lean, w };
+}
+function betTeams() {
+  const g = D.games.find((x) => x.id === bet.id), el = $("bet-team");
+  el.innerHTML = g ? [g.away, g.home].map((t) => '<option value="' + esc(t) + '"' + (t === bet.team ? " selected" : "") + ">" + esc(t) + "</option>").join("") : "";
+  el.disabled = !g;
+}
+function betPrice() { // fill in the page's own odds unless the viewer typed their own
+  const g = D.games.find((x) => x.id === bet.id);
+  if (!bet.own) bet.odds = g ? String(bet.team === g.home ? g.hml : g.aml) : "";
+  $("bet-odds").value = bet.odds;
+}
+function betGames() {
+  const open = D.games.filter(betOpen).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  if (!open.some((g) => g.id === bet.id)) { bet.id = ""; bet.team = ""; bet.own = false; }
+  const by = {};
+  open.forEach((g) => (by[g.league] = by[g.league] || []).push(g));
+  $("bet-game").innerHTML = '<option value="">' + (open.length ? "Choose a game" : "No upcoming games with odds") + "</option>" + Object.keys(by).sort().map((l) =>
+    '<optgroup label="' + esc(l) + '">' + by[l].map((g) => '<option value="' + esc(g.id) + '"' + (g.id === bet.id ? " selected" : "") + ">" +
+      esc(g.away + " at " + g.home + ", " + fmtTime(g.start)) + "</option>").join("") + "</optgroup>").join("");
+  betTeams(); betPrice(); renderBet();
+}
+function renderBet() {
+  const g = D.games.find((x) => x.id === bet.id), el = $("bet-out");
+  if (!g) { el.innerHTML = '<div class="note">Choose a game to check a bet.</div>'; return; }
+  if (!betOpen(g)) { el.innerHTML = '<div class="inj"><strong>This game has started.</strong> These odds no longer apply.</div>'; return; }
+  const o = parseOdds(bet.odds);
+  if (o == null) { el.innerHTML = '<div class="inj"><strong>Enter real odds.</strong> Like -110 or +136 (never between -100 and +100).</div>'; return; }
+  const r = checkBet(g, bet.team === g.home, o, state.stake, bet.bank);
+  const head = r.proven && r.lean
+    ? '<div class="verdict">The app leans this way. A lean is a lead to check, not a lock.</div>'
+    : '<div class="verdict no">' + (r.proven ? "No lean from the app: passing is the safer choice" : "No proven edge: passing is the safer choice") + "</div>";
+  el.innerHTML = head + '<div class="stats"><div class="stat"><b>' + pct(r.fair) + "</b><span>Chance to win, from the odds</span></div>" +
+    '<div class="stat"><b>' + pct(r.need) + "</b><span>Must win to break even</span></div>" +
+    // Never show a profit figure: it would come from a price this page cannot confirm.
+    '<div class="stat"><b>' + (r.avg < 0 ? "-" + money(-r.avg * 100) : "?") + "</b><span>" + (r.avg < 0 ? "Average per $100 bet" : "Check the odds first") + "</span></div></div>" +
+    '<div class="inj"><strong>Before you bet</strong><ul>' + r.w.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul></div>" +
+    '<div class="note">' + (state.stake > 0 ? esc(payLine(o, state.stake)) + ". " : "Enter a bet amount at the top to see dollars. ") +
+    "Do not raise a bet to win back a loss. Not financial advice. Problem gambling help: 1-800-GAMBLER.</div>";
+}
+$("bet-game").addEventListener("change", (e) => {
+  bet.id = e.target.value; bet.own = false;
+  const g = D.games.find((x) => x.id === bet.id);
+  bet.team = g ? g.away : "";
+  betTeams(); betPrice(); renderBet();
+});
+$("bet-team").addEventListener("change", (e) => { bet.team = e.target.value; bet.own = false; betPrice(); renderBet(); });
+$("bet-odds").addEventListener("input", (e) => { bet.odds = e.target.value; bet.own = true; renderBet(); });
+if (bet.bank) $("bet-bank").value = bet.bank;
+$("bet-bank").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  bet.bank = v > 0 ? v : 0;
+  try { if (v > 0) localStorage.setItem("edge-bank", String(v)); else localStorage.removeItem("edge-bank"); } catch (err) {}
+  renderBet();
+});
 function renderTrack() {
   const T = D.track, el = $("track");
   if (!T || !T.n) {
@@ -282,6 +395,7 @@ function renderTrack() {
 ageText();
 stakeNote();
 renderPicks();
+betGames();
 renderCheck();
 renderTrack();
 renderGames();
