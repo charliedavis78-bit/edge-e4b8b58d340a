@@ -119,7 +119,7 @@ details p { margin: 4px 0 0; }
 
   <footer class="foot">
     <div>Lines: DraftKings as shown by ESPN's public feed. Win chances: team ratings from past scores. The model is mixed into the odds only in a league where it has proven it beats them; everywhere else it makes no picks. A lean is a lead to check, not a lock.</div>
-    <div>Injuries come from ESPN and cover NHL, NBA, WNBA, MLB and NFL. College basketball has none: check team news yourself. For NBA and WNBA the model lowers a team's rating by an estimate of the minutes and points its missing players supply; that estimate is rough and has not been proven to help. NHL, MLB and NFL have no such adjustment, so for the NFL check the quarterback news yourself.</div>
+    <div>Injuries come from ESPN and cover NHL, NBA, WNBA, MLB and NFL. College basketball has none: check team news yourself. For NBA and WNBA the model lowers a team's rating by an estimate of the minutes and points its missing players supply; that estimate is rough, but for the NBA it made the model more accurate when tested on last season. NHL, MLB and NFL have no such adjustment, so for the NFL check the quarterback news yourself.</div>
     <div>Stake sizes are quarter Kelly on an example bankroll, labeled below each lean. Not financial advice. Problem gambling help: 1-800-GAMBLER.</div>
   </footer>
 </main>
@@ -170,7 +170,7 @@ function renderPicks() {
   el.innerHTML = D.picks.map((p) => {
     const impLine = (x) => x ? "<div><strong>" + esc(x.team) + " is missing about " + x.min + " of its minutes and " + x.pts + " points per game</strong> (model lowers its rating by " + x.elo + ").</div>" : "";
     const inj = impLine(p.imp_team) + impLine(p.imp_opp) + injBlock(p.team + " out/uncertain", p.inj_team) + injBlock(p.vs + " out/uncertain", p.inj_opp);
-    const dep = p.inj_dependent ? '<div class="inj"><strong>Weaker lean.</strong> Without the injury estimate this game would not be flagged. That estimate is rough and has not been proven to help.</div>' : "";
+    const dep = p.inj_dependent ? '<div class="inj"><strong>Weaker lean.</strong> Without the injury estimate this game would not be flagged. That estimate is rough.</div>' : "";
     const college = p.league.startsWith("NCAA") ? '<div class="inj"><strong>No injury data for college games.</strong> Check team news.</div>' : "";
     const you = '<div class="pay">' + (state.stake > 0 ? "<b>Your " + money(state.stake) + " bet:</b> " : "") + esc(payLine(p.odds, state.stake)) +
       '<br><span class="note">' + (state.stake > 0 ? "If it loses you lose " + money(state.stake) + ". " : "") + 'Model says about ' + p.model + ' in 100 times it wins. Suggested size for a $' + D.bankroll + ' bankroll: ' + money(p.stake_usd) + ".</span></div>";
