@@ -4,6 +4,8 @@ on:
   schedule:
     # Every 15 minutes, 3 PM to midnight US Central (21:00-05:59 UTC). GitHub cron is UTC and can run a few minutes late.
     - cron: "*/15 21-23,0-5 * * *"
+    # Daytime too (9 AM to 3 PM Central in winter), so afternoon and Sunday games are graded against fresh odds.
+    - cron: "7,37 15-20 * * *"
   workflow_dispatch: {}   # lets you press "Run workflow" by hand
 
 permissions:
@@ -67,6 +69,8 @@ jobs:
           python3 pull_games.py --days-back 1 --days-ahead 1 --quiet
           python3 injuries.py
           python3 model.py log
+      - name: Record picks and predictions
+        run: python3 track.py save
       - name: Build the page
         run: python3 build_page.py --site
       - name: Save the track record back to the repo

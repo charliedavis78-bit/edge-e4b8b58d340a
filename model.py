@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
-"""Elo rating model + backtest + edge finder, built on data/games.db.
+"""Points-rating model, prediction log and pick finder, built on data/games.db.
 
-  python3 model.py backtest              # Elo vs. the betting market on finished games
-  python3 model.py picks                 # today's games: model vs. market, flags edges
-  python3 model.py picks --date 2026-11-07 --min-edge 0.04 --bankroll 500
+  python3 model.py log                   # save pre-game predictions for games that have not started
+  python3 model.py scorecard             # model vs. the odds, per league, and which leagues are proven
+  python3 model.py backtest              # ratings vs. the odds on finished games in the database
+  python3 model.py picks --date 2026-11-07 --bankroll 500
 
-Elo is a simple, well-known rating method: every team has a number, it moves
-after each game based on the surprise of the result. It is a starting point,
-not a proven money-maker: always check `backtest` first.
+Every team has a rating in points that moves after each game by the surprise in the result. Picks come
+only from leagues that have passed the proof check in track.py.
 """
 import argparse
 import math
 import sqlite3
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 from injuries import team_impact
 from bet_math import devig, ev_per_dollar, kelly
+from clock import utc_stamp
 
 DB = Path(__file__).parent / "data" / "games.db"
 # Points-rating model (replaced the old win/loss Elo on 2026-11-12; Elo scored worse than this on both
@@ -66,18 +67,43 @@ def load(con, where="", args=()):
     return con.execute("SELECT * FROM games %s ORDER BY game_date, start_time_utc" % where, args).fetchall()
 
 
-def _rest_adj(g, last, p):
-    """Back-to-back penalty in points, from the home team's point of view."""
-    if not p["rest"]:
-        return 0.0
-    d = date.fromisoformat(g["game_date"])
-    adj = 0.0
-    lh, la = last.get((g["league"], g["home_team"])), last.get((g["league"], g["away_team"]))
-    if lh and (d - lh).days == 1:
-        adj -= p["rest"]
-    if la and (d - la).days == 1:
-        adj += p["rest"]
-    return adj
+class Ratings:
+    """The rating engine, used here and by tune.py so the two can never drift apart.
+    Holds every team's rating, games played and last game date, keyed by (league, team)."""
+
+    def __init__(self, start=None):
+        self.points = defaultdict(float, start or {})
+        self.games_played = defaultdict(int)
+        self.last_played = {}
+
+    def rest_adj(self, g, p):
+        """Back-to-back penalty in points, from the home team's point of view."""
+        if not p["rest"]:
+            return 0.0
+        d = date.fromisoformat(g["game_date"])
+        adj = 0.0
+        lh, la = self.last_played.get((g["league"], g["home_team"])), self.last_played.get((g["league"], g["away_team"]))
+        if lh and (d - lh).days == 1:
+            adj -= p["rest"]
+        if la and (d - la).days == 1:
+            adj += p["rest"]
+        return adj
+
+    def margin(self, g, p, home_lost=0.0, away_lost=0.0):
+        """Predicted home margin. home_lost / away_lost: rating points taken off for missing players."""
+        rh, ra = self.points[(g["league"], g["home_team"])], self.points[(g["league"], g["away_team"])]
+        return (rh - home_lost) - (ra - away_lost) + (0 if g["neutral_site"] else p["hca"]) + self.rest_adj(g, p)
+
+    def update(self, g, p, predicted):
+        """Move both ratings by the surprise in a finished game."""
+        kh, ka = (g["league"], g["home_team"]), (g["league"], g["away_team"])
+        m = max(-p["cap"], min(p["cap"], g["home_score"] - g["away_score"]))
+        delta = p["k"] * (m - predicted)
+        self.points[kh] += delta
+        self.points[ka] -= delta
+        self.games_played[kh] += 1
+        self.games_played[ka] += 1
+        self.last_played[kh] = self.last_played[ka] = date.fromisoformat(g["game_date"])
 
 
 # First month of the season each league's ratings use. Must match the first day the history rebuild pulls
@@ -96,36 +122,21 @@ def season_first_day(league, today=None):
 
 
 def run_ratings(rows):
-    """Walk finished games in order. Returns ratings and per-game pre-game home win chances.
-    Games before the league's season start are skipped.
-    Also sets run_ratings.games_played and run_ratings.last_played (for rest-day checks)."""
+    """Walk games in order. Returns the Ratings after them and per-game pre-game home win chances.
+    Games before the league's season start are skipped."""
     first = {lg: season_first_day(lg) for lg in PARAMS}
-    ratings = defaultdict(float, START)
-    games_played = defaultdict(int)
-    last = {}
+    ratings = Ratings(START)
     preds = {}
     for g in rows:
         lg = g["league"]
         if lg not in PARAMS or g["game_date"] < first[lg]:
             continue
         p = PARAMS[lg]
-        kh, ka = (lg, g["home_team"]), (lg, g["away_team"])
-        pm = ratings[kh] - ratings[ka] + (0 if g["neutral_site"] else p["hca"]) + _rest_adj(g, last, p)
+        pm = ratings.margin(g, p)
         preds[g["game_id"]] = margin_to_prob(pm, lg)
         if g["completed"] and g["home_score"] is not None and g["home_score"] != g["away_score"]:
-            m = max(-p["cap"], min(p["cap"], g["home_score"] - g["away_score"]))
-            delta = p["k"] * (m - pm)
-            ratings[kh] += delta
-            ratings[ka] -= delta
-            games_played[kh] += 1
-            games_played[ka] += 1
-            last[kh] = last[ka] = date.fromisoformat(g["game_date"])
-    run_ratings.games_played = games_played
-    run_ratings.last_played = last
+            ratings.update(g, p, pm)
     return ratings, preds
-
-
-run_elo = run_ratings  # old name, kept so other scripts keep working
 
 
 def market_prob(g):
@@ -137,19 +148,17 @@ def market_prob(g):
 
 
 def win_prob(con, g, ratings, use_injuries=True):
-    """Home win chance from the points ratings. For NBA/WNBA, optionally lowers each team's rating by the
+    """Home win chance from a Ratings object. For NBA/WNBA, optionally lowers each team's rating by the
     estimated strength lost to injuries (injuries.team_impact, an uncalibrated estimate in Elo points,
     converted to points here)."""
     lg = g["league"]
     p = PARAMS[lg]
-    rh, ra = ratings[(lg, g["home_team"])], ratings[(lg, g["away_team"])]
+    home_lost = away_lost = 0.0
     if use_injuries:
         to_pts = math.log(10) / 400 * p["scale"]  # Elo points -> rating points at this league's scale
-        rh -= team_impact(con, lg, g["home_team"])["elo"] * to_pts
-        ra -= team_impact(con, lg, g["away_team"])["elo"] * to_pts
-    last = getattr(run_ratings, "last_played", {})
-    pm = rh - ra + (0 if g["neutral_site"] else p["hca"]) + _rest_adj(g, last, p)
-    return margin_to_prob(pm, lg)
+        home_lost = team_impact(con, lg, g["home_team"])["elo"] * to_pts
+        away_lost = team_impact(con, lg, g["away_team"])["elo"] * to_pts
+    return margin_to_prob(ratings.margin(g, p, home_lost, away_lost), lg)
 
 
 def cmd_log(_a):
@@ -158,7 +167,7 @@ def cmd_log(_a):
     import track
     track.ensure(con)
     ratings, _ = run_ratings(load(con, "WHERE completed = 1"))
-    now = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    now = utc_stamp()
     n = 0
     # Compare the first 16 characters of both: ESPN's times end in "Z", so a game starting this very minute
     # would otherwise count as later than now and be saved seconds after its start.
@@ -182,7 +191,7 @@ def cmd_scorecard(_a):
     con = sqlite3.connect(str(DB))
     st = track.league_status(con)
     if not st:
-        print("No finished games with logged predictions yet. Let the 15-minute job run for a few weeks.")
+        print("No finished games with logged predictions yet. Let the scheduled refresh run for a few weeks.")
         return
     print("%-11s %6s %9s %9s %9s %6s %5s %7s  %s" % ("League", "Games", "Model", "Market", "OOS gain", "z", "w", "Replay", "Verdict"))
     f4 = lambda x: "-" if x is None else "%.4f" % x
@@ -197,7 +206,7 @@ def cmd_scorecard(_a):
 def cmd_backtest(_a):
     con = sqlite3.connect(str(DB))
     rows = load(con)
-    _, preds = run_elo(rows)
+    _, preds = run_ratings(rows)
     stats = defaultdict(lambda: dict(n=0, hit=0, ll_m=0.0, ll_e=0.0, br_m=0.0, br_e=0.0, nm=0))
     for g in rows:
         if not g["completed"] or g["home_score"] is None or g["home_score"] == g["away_score"]:
@@ -246,7 +255,7 @@ def find_picks(con, days, bankroll, min_games=10):
     import track
     status = track.league_status(con)
     ratings, _ = run_ratings(load(con, "WHERE completed = 1"))
-    gp = run_ratings.games_played
+    gp = ratings.games_played
     picks = []
     for g in load(con, "WHERE game_date IN (%s) AND completed = 0" % ",".join("?" * len(days)), tuple(days)):
         lg, h, a = g["league"], g["home_team"], g["away_team"]

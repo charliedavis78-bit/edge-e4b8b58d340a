@@ -10,7 +10,7 @@ Adaptation note: these lenses were written for a React + Rust desktop app. Here 
 
 ---
 
-## Fix status (updated 2026-11-12)
+## Fix status (updated 2026-11-30)
 
 | Item | Status | Commit |
 |------|--------|--------|
@@ -22,7 +22,19 @@ Adaptation note: these lenses were written for a React + Rust desktop app. Here 
 | R5 Silent ESPN failures | Fixed: exit 1 when every request fails; skipped events reported | 0cd0eb3 |
 | R6 `mkdir` without parents | Fixed | 0cd0eb3 |
 | R16 Unused imports | Fixed | 0cd0eb3 |
-| All other recommendations | Open | - |
+| R2 Preseason games in the ratings | Tested, not adopted (2026-11-30): dropping them changed last season by 0.0001 or less (NHL and NBA) and made NBA worse this season by 0.0078 (se 0.0049). September games are no longer used (c253ef5) | - |
+| R7 Hidden global state | Fixed: `run_ratings` returns a `Ratings` object | with R8 |
+| R8 Two rating engines | Fixed: `tune.py` uses `model.Ratings`; a test compares them | 2026-11-30 |
+| R9 Hard-coded lock thresholds on the page | Fixed | 2026-11-30 |
+| R10 No progress toward gain and z | Fixed | 2026-11-30 |
+| R11 "Today" on a stale page | Fixed: dates, compared with the viewer's day | 2026-11-30 |
+| R12 Stake of 0 | Fixed | 2026-11-30 |
+| R13 Page build writes the record | Fixed: `track.py save` step | 2026-11-30 |
+| R14 Stale docs and helper | Fixed: README and docstrings rewritten, `run_refresh.sh` removed | 2026-11-30 |
+| R15 No tests | Fixed: `tests/test_track.py` | 2026-11-30 |
+| R17 `utcnow()` | Fixed: `clock.utc_stamp` | 2026-11-30 |
+| R18 No rules file | Fixed: `CLAUDE.md` | 2026-11-30 |
+| R19 Fonts preconnect | Fixed | 2026-11-30 |
 
 ## Master Verdict: APPROVE WITH CHANGES
 

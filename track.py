@@ -3,14 +3,17 @@
 (so they survive a cache wipe) and scores them once games finish.
 
   python3 track.py restore   # load log/*.csv into data/games.db (run before logging)
-  python3 track.py export    # write data/games.db tables out to log/*.csv (run after building)
+  python3 track.py save      # record current picks and write log/*.csv (the refresh runs this after logging)
+  python3 track.py export    # only write data/games.db tables out to log/*.csv
 """
 import csv
 import math
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import date, timedelta
 from pathlib import Path
+
+from clock import utc_stamp
 
 HERE = Path(__file__).parent
 DB = HERE / "data" / "games.db"
@@ -58,10 +61,33 @@ def restore(con):
     con.commit()
 
 
+def page_days():
+    """The two days the page and the pick finder cover."""
+    t = date.today()
+    return [t.isoformat(), (t + timedelta(days=1)).isoformat()]
+
+
+def pick_record(p):
+    """The saved fields of one pick from model.find_picks (percentages rounded as shown on the page)."""
+    g = p["g"]
+    return {"game": g["game_id"], "team": p["team"], "league": p["league"], "vs": p["vs"], "start": g["start_time_utc"],
+            "odds": p["odds"], "model": round(p["model"] * 100, 1), "market": round(p["market"] * 100, 1),
+            "edge": round(p["edge"] * 100, 1), "inj_dependent": p["inj_dependent"]}
+
+
+def save(con):
+    """Record current picks, then write the permanent record. Building the page never writes it."""
+    from model import find_picks
+    found, _ = find_picks(con, page_days(), 0)
+    save_picks(con, [pick_record(p) for p in found])
+    export(con)
+    return len(found)
+
+
 def save_picks(con, picks):
     """Record flagged picks. Only games that have not started, so the record is the pre-game call."""
     ensure(con)
-    now = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    now = utc_stamp()
     for p in picks:
         if not p["start"] or p["start"][:16] <= now[:16]:
             continue
@@ -183,7 +209,7 @@ def results(con):
     rows = con.execute(
         "SELECT p.league, p.team, p.vs, p.odds, p.model, p.market, p.inj_dependent, g.game_date, "
         "g.home_team, g.home_score, g.away_score FROM picks_log p JOIN games g ON g.game_id = p.game_id "
-        "WHERE g.completed = 1 AND g.home_score != g.away_score ORDER BY g.start_time_utc DESC").fetchall()
+        "WHERE g.completed = 1 AND g.home_score != g.away_score ORDER BY g.start_time_utc DESC, p.game_id, p.team").fetchall()
     out, by = [], {}
     for lg, team, vs, odds, model, market, inj, day, home, hs, as_ in rows:
         won = (hs > as_) if team == home else (as_ > hs)
@@ -192,7 +218,8 @@ def results(con):
         except ValueError:
             continue
         out.append({"day": day, "league": lg, "team": team, "vs": vs, "odds": odds, "won": bool(won),
-                    "pnl": round(pnl, 2), "model": model, "market": market, "weak": bool(inj)})
+                    "pnl": round(pnl, 2), "model": float(model), "market": float(market),
+                    "weak": bool(int(inj or 0))})  # restored rows hold text, and bool("0") is True
         b = by.setdefault(lg, {"n": 0, "w": 0, "pnl": 0.0})
         b["n"] += 1
         b["w"] += 1 if won else 0
@@ -214,7 +241,8 @@ def results(con):
                   "market": round(sum(ll(b, y) for a, b, y in pr) / len(pr), 4)}
     return {"n": n, "wins": wins, "pnl": round(sum(r["pnl"] for r in out), 2), "pending": pending,
             "by_league": {k: {"n": v["n"], "w": v["w"], "pnl": round(v["pnl"], 2)} for k, v in by.items()},
-            "recent": out[:12], "scored": scored, "leagues": league_status(con)}
+            "recent": out[:12], "scored": scored, "leagues": league_status(con),
+            "rules": {"min_graded": MIN_GRADED, "min_gain": MIN_GAIN, "min_z": MIN_Z}}
 
 
 if __name__ == "__main__":
@@ -223,6 +251,8 @@ if __name__ == "__main__":
     if cmd == "restore":
         restore(con)
         print("restored from log/")
+    elif cmd == "save":
+        print("saved: %d current picks, log/ written" % save(con))
     elif cmd == "export":
         export(con)
         print("exported to log/")

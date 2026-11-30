@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pull daily games, scores and betting lines for hockey, basketball and baseball.
+"""Pull daily games, scores and betting lines for hockey, basketball, baseball and football.
 
 Source: ESPN public scoreboard feed (unofficial, no API key). Odds are DraftKings
 lines as shown by ESPN, when posted. Standard library only (Python 3.9+).
@@ -24,6 +24,8 @@ import time
 import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
+
+from clock import utc_stamp
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports"
 # key -> (sport/league path, label, extra query string)
@@ -138,7 +140,7 @@ def parse_event(ev, league_key, pulled_at):
 
 def pull_day(day, league_keys):
     rows = []
-    stamp = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    stamp = utc_stamp()
     for key in league_keys:
         path, label, extra = LEAGUES[key]
         url = "%s/%s/scoreboard?dates=%s&limit=400%s" % (BASE, path, day.strftime("%Y%m%d"), extra)

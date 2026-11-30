@@ -6,7 +6,7 @@ model can estimate how much a team is weakened (see team_impact).
   python3 injuries.py                 # refresh all leagues the feed covers
   python3 injuries.py --team "Atlanta Hawks"
 
-Coverage: NHL, NBA, WNBA, MLB lists. Impact scoring: NBA and WNBA only.
+Coverage: NHL, NBA, WNBA, MLB and NFL lists. Impact scoring: NBA and WNBA only.
 The feed has NO college basketball injuries.
 Run it right before you bet: statuses change up to tip-off.
 """
@@ -15,8 +15,10 @@ import json
 import re
 import sqlite3
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
+
+from clock import utc_stamp
 
 DB = Path(__file__).parent / "data" / "games.db"
 FEEDS = {"NHL": "hockey/nhl", "NBA": "basketball/nba", "WNBA": "basketball/wnba", "MLB": "baseball/mlb",
@@ -82,7 +84,7 @@ def refresh():
     con.execute("CREATE TABLE IF NOT EXISTS player_stats (league, athlete_id, gp, min, pts, fetched_at, PRIMARY KEY (league, athlete_id))")
     # one row per day per player/status: history for testing the injury effect later
     con.execute("CREATE TABLE IF NOT EXISTS injury_history (day, league, team, player, athlete_id, status, PRIMARY KEY (day, league, team, player, status))")
-    now = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    now = utc_stamp()
     day = datetime.now().date().isoformat()
     ok = 0
     for lg, path in FEEDS.items():
@@ -109,7 +111,7 @@ def refresh():
     con.commit()
 
     # player stats for anyone who might miss time (cached 12 hours)
-    fresh = (datetime.utcnow() - timedelta(hours=12)).isoformat(timespec="seconds") + "Z"
+    fresh = utc_stamp(hours_ago=12)
     fetched = 0
     for lg in STATS_PATH:
         for (aid,) in con.execute("SELECT DISTINCT athlete_id FROM injuries WHERE league=? AND athlete_id IS NOT NULL", (lg,)).fetchall():

@@ -1,5 +1,7 @@
 <title>Edge Sheet</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
 <style>
 /* Layout: one column. Header with data age, flagged leans first, then the full slate with league chips. */
@@ -81,7 +83,7 @@ details p { margin: 4px 0 0; }
 
   <section class="stake">
     <label for="stake">How much would you bet? ($)</label>
-    <div class="stake-row"><input id="stake" type="number" inputmode="decimal" min="1" step="1" value="10"><span class="note">Payouts below update as you type.</span></div>
+    <div class="stake-row"><input id="stake" type="number" inputmode="decimal" min="1" step="1" value="10"><span class="note" id="stake-note" aria-live="polite">Payouts below update as you type.</span></div>
   </section>
 
   <section class="sec" id="picks-sec">
@@ -117,7 +119,7 @@ details p { margin: 4px 0 0; }
 
   <footer class="foot">
     <div>Lines: DraftKings as shown by ESPN's public feed. Win chances: team ratings from past scores. The model is mixed into the odds only in a league where it has proven it beats them; everywhere else it makes no picks. A lean is a lead to check, not a lock.</div>
-    <div>Injuries come from ESPN and cover NHL, NBA, WNBA, MLB and NFL. College basketball has none: check team news yourself. For NBA and WNBA the model lowers a team's rating by an estimate of the minutes and points its missing players supply; that estimate has not been tested yet. NHL, MLB and NFL have no such adjustment, so for the NFL check the quarterback news yourself.</div>
+    <div>Injuries come from ESPN and cover NHL, NBA, WNBA, MLB and NFL. College basketball has none: check team news yourself. For NBA and WNBA the model lowers a team's rating by an estimate of the minutes and points its missing players supply; that estimate is rough and has not been proven to help. NHL, MLB and NFL have no such adjustment, so for the NFL check the quarterback news yourself.</div>
     <div>Stake sizes are quarter Kelly on an example bankroll, labeled below each lean. Not financial advice. Problem gambling help: 1-800-GAMBLER.</div>
   </footer>
 </main>
@@ -133,6 +135,7 @@ const money = (n) => "$" + n.toLocaleString(undefined, { minimumFractionDigits: 
 function profit(odds, stake) { const o = parseFloat(odds); if (!o) return null; return o > 0 ? stake * o / 100 : stake * 100 / Math.abs(o); }
 function payLine(odds, stake) {
   const p = profit(odds, stake);
+  if (!(stake > 0)) return "Enter an amount above to see the payout.";
   return p == null ? "" : "Bet " + money(stake) + " → profit " + money(p) + ", total back " + money(stake + p);
 }
 
@@ -167,10 +170,10 @@ function renderPicks() {
   el.innerHTML = D.picks.map((p) => {
     const impLine = (x) => x ? "<div><strong>" + esc(x.team) + " is missing about " + x.min + " of its minutes and " + x.pts + " points per game</strong> (model lowers its rating by " + x.elo + ").</div>" : "";
     const inj = impLine(p.imp_team) + impLine(p.imp_opp) + injBlock(p.team + " out/uncertain", p.inj_team) + injBlock(p.vs + " out/uncertain", p.inj_opp);
-    const dep = p.inj_dependent ? '<div class="inj"><strong>Weaker lean.</strong> Without the injury estimate this game would not be flagged. That estimate is a guess that has not been tested.</div>' : "";
+    const dep = p.inj_dependent ? '<div class="inj"><strong>Weaker lean.</strong> Without the injury estimate this game would not be flagged. That estimate is rough and has not been proven to help.</div>' : "";
     const college = p.league.startsWith("NCAA") ? '<div class="inj"><strong>No injury data for college games.</strong> Check team news.</div>' : "";
-    const you = '<div class="pay"><b>Your ' + money(state.stake) + ' bet:</b> ' + esc(payLine(p.odds, state.stake)) +
-      '<br><span class="note">If it loses you lose ' + money(state.stake) + '. Model says about ' + p.model + ' in 100 times it wins. Suggested size for a $' + D.bankroll + ' bankroll: ' + money(p.stake_usd) + ".</span></div>";
+    const you = '<div class="pay">' + (state.stake > 0 ? "<b>Your " + money(state.stake) + " bet:</b> " : "") + esc(payLine(p.odds, state.stake)) +
+      '<br><span class="note">' + (state.stake > 0 ? "If it loses you lose " + money(state.stake) + ". " : "") + 'Model says about ' + p.model + ' in 100 times it wins. Suggested size for a $' + D.bankroll + ' bankroll: ' + money(p.stake_usd) + ".</span></div>";
     return '<article class="pick"><div class="verdict">Lean: bet on ' + esc(p.team) + ' to win</div><div class="pick-top"><div style="min-width:0"><div class="pick-team">' + esc(p.team) +
       '</div><div class="pick-sub">' + esc(p.league) + " · " + (p.home ? "vs " : "at ") + esc(p.vs) + " · " + esc(fmtTime(p.start)) +
       '</div></div><div class="odds">' + esc(p.odds) + '</div></div>' +
@@ -182,10 +185,17 @@ function renderPicks() {
       you + dep + (inj ? '<div class="inj">' + inj + "</div>" : "") + college + "</article>";
   }).join("");
 }
+// Label days by the viewer's own date, so a page left open overnight never calls yesterday "Today".
+const isoDay = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+function dayLabel(v) {
+  const now = new Date(), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const text = new Date(v + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  return (v === isoDay(now) ? "Today, " : v === isoDay(next) ? "Tomorrow, " : "") + text;
+}
 function chips() {
   const dayEl = $("day-chips");
-  dayEl.innerHTML = [[D.today, "Today"], [D.tomorrow, "Tomorrow"]].map(([v, t]) =>
-    '<button class="chip" data-day="' + v + '" aria-pressed="' + (state.day === v) + '">' + t + "</button>").join("");
+  dayEl.innerHTML = [D.today, D.tomorrow].map((v) =>
+    '<button class="chip" data-day="' + v + '" aria-pressed="' + (state.day === v) + '">' + esc(dayLabel(v)) + "</button>").join("");
   const lgs = ["All", ...Array.from(new Set(D.games.filter((g) => g.day === state.day).map((g) => g.league)))];
   if (!lgs.includes(state.lg)) state.lg = "All";
   $("lg-chips").innerHTML = lgs.map((l) =>
@@ -205,7 +215,7 @@ function gameCard(g) {
   const meta = [g.done ? "Final" : (live ? esc(g.status) : esc(fmtTime(g.start))), hasLines ? [spread, total].filter(Boolean).join(" · ") : ""].filter(Boolean).join(" · ");
   const inj = injCount ? '<details><summary>' + injCount + " player" + (injCount > 1 ? "s" : "") + " out or uncertain</summary><p>" +
     injBlock(g.away, g.inj.away) + injBlock(g.home, g.inj.home) + "</p></details>" : "";
-  const pay = hasLines && !g.done ? '<div class="g-pay">' + esc(g.away) + " wins " + money(profit(g.aml, state.stake) || 0) + " · " + esc(g.home) + " wins " + money(profit(g.hml, state.stake) || 0) + " (profit on " + money(state.stake) + ")</div>" : "";
+  const pay = hasLines && !g.done && state.stake > 0 ? '<div class="g-pay">' + esc(g.away) + " wins " + money(profit(g.aml, state.stake) || 0) + " · " + esc(g.home) + " wins " + money(profit(g.hml, state.stake) || 0) + " (profit on " + money(state.stake) + ")</div>" : "";
   return '<article class="game"><div class="lg">' + esc(g.league) + "</div>" +
     '<div class="g-row"><div class="g-team">' + esc(g.away) + '<span class="g-rec">' + esc(g.arec || "") + '</span></div><div class="g-num">' + esc(num(g.as, g.aml)) + "</div></div>" +
     '<div class="g-row"><div class="g-team">' + esc(g.home) + '<span class="g-rec">' + esc(g.hrec || "") + '</span></div><div class="g-num">' + esc(num(g.hs, g.hml)) + "</div></div>" +
@@ -227,28 +237,33 @@ document.addEventListener("click", (e) => {
   else if (b.id === "lines-only") state.linesOnly = !state.linesOnly;
   renderGames();
 });
+function stakeNote() {
+  $("stake-note").textContent = state.stake > 0 ? "Payouts below update as you type." : "Enter an amount above $0 to see payouts.";
+}
 $("stake").value = state.stake;
 $("stake").addEventListener("input", (e) => {
   const v = parseFloat(e.target.value);
   state.stake = v > 0 ? v : 0;
   try { if (v > 0) localStorage.setItem("edge-stake", String(v)); } catch (err) {}
-  renderPicks(); renderGames();
+  stakeNote(); renderPicks(); renderGames();
 });
 function renderCheck() {
   const L = (D.track && D.track.leagues) || {}, el = $("check");
-  const keys = Object.keys(L);
+  const keys = Object.keys(L), R = D.track && D.track.rules;
   if (!keys.length) { el.innerHTML = '<div class="empty">No finished games with saved predictions yet.</div>'; return; }
   el.innerHTML = keys.map((k) => {
     const v = L[k];
-    const better = v.model < v.market;
+    const gap = v.n ? v.market - v.model : 0, size = Math.abs(gap) < 0.005 ? "about even" : Math.abs(gap) < 0.02 ? "slightly" : "clearly";
+    const compare = size === "about even" ? "about even so far." : gap > 0 ? "the model is " + size + " ahead so far." : "the odds are " + size + " more accurate so far.";
+    const bar = v.n ? " To get picks: " + v.n + " of " + R.min_graded + " games; gain over the odds on unseen games " + v.gain + " (needs more than " + R.min_gain + "); strength " + v.z + " (needs more than " + R.min_z + ")." : "";
     const graded = v.n
       ? v.n + " finished games graded since Nov 12. Model error " + v.model + ", odds error " + v.market + " (lower is better): " +
-        (better ? "the model is slightly ahead so far." : "the odds are more accurate so far.")
+        compare + bar
       : "No finished games graded since Nov 12 yet.";
     const rep = v.replay ? " " + v.replay + " earlier game" + (v.replay > 1 ? "s were" : " was") + " filled in by replaying the season and " + (v.replay > 1 ? "are" : "is") + " not counted." : "";
     return '<div class="game"><div class="g-meta"><span><b>' + esc(k) + "</b></span><span>" + esc(v.verdict) + "</span></div>" +
       '<div class="note">' + graded + rep + "</div></div>";
-  }).join("") + '<div class="note">A league gets picks only after ' + "100 finished games predicted live (from Nov 12 on), and only if the model clearly beats the odds on games it had not seen yet. Until then, passing is the right call.</div>";
+  }).join("") + '<div class="note">A league gets picks only after ' + R.min_graded + " finished games predicted live (from Nov 12 on), and only if the model clearly beats the odds on games it had not seen yet. Until then, passing is the right call.</div>";
 }
 function renderTrack() {
   const T = D.track, el = $("track");
@@ -259,13 +274,13 @@ function renderTrack() {
   }
   const sign = (n) => (n >= 0 ? "+" : "-") + money(Math.abs(n));
   const lg = Object.entries(T.by_league).map(([k, v]) => esc(k) + " " + v.w + "-" + (v.n - v.w) + " (" + sign(v.pnl) + ")").join(" · ");
-  const sc = "";
   const rows = T.recent.map((r) => '<div class="g-meta"><span>' + (r.won ? "WON " : "LOST ") + esc(r.team) + " " + esc(r.odds) + (r.weak ? " (weaker lean)" : "") +
     " vs " + esc(r.vs) + "</span><span>" + sign(r.pnl) + "</span></div>").join("");
   el.innerHTML = '<div class="pay"><b>' + T.wins + " won, " + (T.n - T.wins) + " lost</b> of " + T.n + " finished leans. Net " + sign(T.pnl) + " on $10 each.<br><span class=\"note\">" + lg +
-    (T.pending ? " · " + T.pending + " still pending" : "") + "</span></div>" + sc + '<details class="learn"><summary>Recent results</summary>' + rows + "</details>";
+    (T.pending ? " · " + T.pending + " still pending" : "") + "</span></div>" + '<details class="learn"><summary>Recent results</summary>' + rows + "</details>";
 }
 ageText();
+stakeNote();
 renderPicks();
 renderCheck();
 renderTrack();

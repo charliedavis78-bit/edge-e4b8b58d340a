@@ -9,11 +9,9 @@ Log loss, lower is better (a coin flip scores 0.6931).
 import itertools
 import math
 import sqlite3
-from collections import defaultdict
-from datetime import date
 from pathlib import Path
 
-from model import PARAMS
+from model import PARAMS, Ratings
 
 D = Path(__file__).parent / "data"
 GRID = {
@@ -38,26 +36,22 @@ def ll(p, y):
 
 def run(rows, hca, k, scale, rest=0.0, cap=25, ratings=None, skip=0):
     """Returns (mean log loss over rows after `skip`, final ratings, n scored, share of winners picked)."""
-    r = defaultdict(float, ratings or {})
-    last = {}
+    if not rows:
+        return float("nan"), dict(ratings or {}), 0, float("nan")
+    lg = rows[0]["league"]
+    prm = dict(hca=hca, k=k, scale=scale, rest=rest, cap=cap)
+    r = Ratings({(lg, t): v for t, v in (ratings or {}).items()})
     tot = n = hit = 0
     for i, g in enumerate(rows):
-        h, a = g["home_team"], g["away_team"]
-        d = date.fromisoformat(g["game_date"])
-        adj = (-rest if h in last and (d - last[h]).days == 1 else 0) + (rest if a in last and (d - last[a]).days == 1 else 0)
-        pm = r[h] - r[a] + (0 if g["neutral_site"] else hca) + adj
+        pm = r.margin(g, prm)
         p = 1 / (1 + math.exp(-pm / scale))
         y = 1.0 if g["home_score"] > g["away_score"] else 0.0
         if i >= skip:
             tot += ll(p, y)
             n += 1
             hit += (p > 0.5) == (y == 1.0)
-        m = max(-cap, min(cap, g["home_score"] - g["away_score"]))
-        e = k * (m - pm)
-        r[h] += e
-        r[a] -= e
-        last[h] = last[a] = d
-    return (tot / n if n else float("nan")), dict(r), n, (hit / n if n else float("nan"))
+        r.update(g, prm, pm)
+    return (tot / n if n else float("nan")), {t: v for (_, t), v in r.points.items()}, n, (hit / n if n else float("nan"))
 
 
 def main():
