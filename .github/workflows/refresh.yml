@@ -23,7 +23,7 @@ jobs:
       TZ: America/Chicago    # so "today" matches your evening, not UTC
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -87,5 +87,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      # GitHub's artifact list can lag a moment behind the upload, so deploy-pages sometimes finds no page
+      # (actions/deploy-pages#451). Wait before publishing, and try once more after a longer wait.
+      - name: Wait for GitHub to list the uploaded page
+        run: sleep 20
       - id: deploy
+        name: Publish the page
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Wait before the second try
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - id: deploy_retry
+        name: Publish the page (second try)
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
