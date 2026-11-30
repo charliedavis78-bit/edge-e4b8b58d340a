@@ -80,16 +80,33 @@ def _rest_adj(g, last, p):
     return adj
 
 
+# First month of the season each league's ratings use. Must match the first day the history rebuild pulls
+# (refresh.yml and the phone-page routine), so a long-lived database and a fresh one give the same ratings.
+# WNBA and MLB play through the summer and are not cut.
+SEASON_MONTH = {"NHL": 10, "NBA": 10, "NCAA Men": 10, "NCAA Women": 10, "NFL": 9}
+
+
+def season_first_day(league, today=None):
+    """First game date (YYYY-MM-DD) that counts toward this season's ratings."""
+    m = SEASON_MONTH.get(league)
+    if not m:
+        return ""
+    t = today or date.today()
+    return date(t.year if t.month >= 8 else t.year - 1, m, 1).isoformat()
+
+
 def run_ratings(rows):
     """Walk finished games in order. Returns ratings and per-game pre-game home win chances.
+    Games before the league's season start are skipped.
     Also sets run_ratings.games_played and run_ratings.last_played (for rest-day checks)."""
+    first = {lg: season_first_day(lg) for lg in PARAMS}
     ratings = defaultdict(float, START)
     games_played = defaultdict(int)
     last = {}
     preds = {}
     for g in rows:
         lg = g["league"]
-        if lg not in PARAMS:
+        if lg not in PARAMS or g["game_date"] < first[lg]:
             continue
         p = PARAMS[lg]
         kh, ka = (lg, g["home_team"]), (lg, g["away_team"])
@@ -143,15 +160,17 @@ def cmd_log(_a):
     ratings, _ = run_ratings(load(con, "WHERE completed = 1"))
     now = datetime.utcnow().isoformat(timespec="seconds") + "Z"
     n = 0
-    for g in load(con, "WHERE completed = 0 AND start_time_utc > ?", (now[:16],)):
+    # Compare the first 16 characters of both: ESPN's times end in "Z", so a game starting this very minute
+    # would otherwise count as later than now and be saved seconds after its start.
+    for g in load(con, "WHERE completed = 0 AND substr(start_time_utc, 1, 16) > ?", (now[:16],)):
         if g["league"] not in PARAMS:
             continue
         pm = market_prob(g)
         if pm is None:
             continue  # only log games that have a line to compare against
         # Re-logging replaces the row, so the saved call is the last one made before the game started.
-        con.execute("INSERT OR REPLACE INTO predictions (game_id, league, logged_at, market_prob, model_prob) "
-                    "VALUES (?,?,?,?,?)", (g["game_id"], g["league"], now, pm, win_prob(con, g, ratings, True)))
+        con.execute("INSERT OR REPLACE INTO predictions (game_id, league, logged_at, market_prob, model_prob, home_team) "
+                    "VALUES (?,?,?,?,?,?)", (g["game_id"], g["league"], now, pm, win_prob(con, g, ratings, True), g["home_team"]))
         n += 1
     con.commit()
     print("Logged %d pre-game predictions." % n)
@@ -182,6 +201,8 @@ def cmd_backtest(_a):
     stats = defaultdict(lambda: dict(n=0, hit=0, ll_m=0.0, ll_e=0.0, br_m=0.0, br_e=0.0, nm=0))
     for g in rows:
         if not g["completed"] or g["home_score"] is None or g["home_score"] == g["away_score"]:
+            continue
+        if g["game_id"] not in preds:  # before the season start
             continue
         y = 1.0 if g["home_score"] > g["away_score"] else 0.0
         pe = min(max(preds[g["game_id"]], 0.01), 0.99)

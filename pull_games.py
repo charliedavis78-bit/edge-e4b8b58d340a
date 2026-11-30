@@ -166,8 +166,10 @@ def save_db(rows):
     odds_cols = ["book", "home_ml", "away_ml", "spread_home", "spread_home_odds",
                  "spread_away_odds", "total", "over_odds", "under_odds"]
     # ESPN drops lines once a game ends. Keep the last lines we saw (needed to backtest vs. the market).
+    # If ESPN swapped home and away, the old lines belong to the other side, so they are not kept.
     sets = ", ".join(
-        "%s = COALESCE(excluded.%s, games.%s)" % (c, c, c) if c in odds_cols else "%s = excluded.%s" % (c, c)
+        "%s = CASE WHEN excluded.home_team = games.home_team THEN COALESCE(excluded.%s, games.%s) ELSE excluded.%s END" % (c, c, c, c)
+        if c in odds_cols else "%s = excluded.%s" % (c, c)
         for c in COLUMNS if c != "game_id")
     con.executemany(
         "INSERT INTO games (%s) VALUES (%s) ON CONFLICT(game_id) DO UPDATE SET %s" % (cols, marks, sets),
