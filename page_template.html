@@ -52,6 +52,7 @@ h2 { font-size: 20px; color: var(--muted); }
 .g-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
 .g-team { font-weight: 600; overflow-wrap: anywhere; }
 .g-rec { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
+.g-fav { display: inline-block; font-weight: 600; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
 .g-num { font-family: var(--f-mono); font-size: 14px; font-variant-numeric: tabular-nums; text-align: right; }
 .g-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 details { font-size: 13px; }
@@ -126,7 +127,7 @@ details p { margin: 4px 0 0; }
 
   <details class="learn">
     <summary>New to betting? How to read this</summary>
-    <p><b>Odds like -170 or +136.</b> A minus number is the favorite: -170 means bet $170 to win $100 profit. A plus number is the underdog: +136 means bet $100 to win $136 profit.</p>
+    <p><b>Odds like -170 or +136.</b> A minus number is the favorite: -170 means bet $170 to win $100 profit. A plus number is the underdog: +136 means bet $100 to win $136 profit. The Favorite tag marks the team the odds expect to win. It is not a pick.</p>
     <p><b>Payout vs profit.</b> Payout is what you get back, including your own stake. Profit is the part on top.</p>
     <p><b>Market vs model.</b> The market chance is what the odds imply. The model chance is this tool's own estimate. A lean only shows when the model sees a clearly better chance than the odds pay for.</p>
     <p><b>Most days the right answer is no bet.</b> Even a good lean loses often. Start small, only use money you can afford to lose, and check who is injured before you bet.</p>
@@ -227,10 +228,14 @@ function chips() {
 }
 // A line is only usable if both moneylines are real numbers (books post "OFF" when a game is off the board).
 const hasML = (g) => isFinite(parseFloat(g.hml)) && isFinite(parseFloat(g.aml));
+// The favorite is the side with the lower moneyline (-150 before +130, -120 before -105). Equal lines: no favorite.
+const favSide = (g) => { if (!hasML(g)) return ""; const h = parseFloat(g.hml), a = parseFloat(g.aml); return h < a ? "home" : (a < h ? "away" : ""); };
 function gameCard(g) {
   const live = !g.done && g.status && g.status !== "Scheduled";
   const showScore = g.done || live;
   const hasLines = hasML(g);
+  const fav = favSide(g);
+  const favTag = (side) => fav === side ? '<span class="g-fav">Favorite</span>' : "";
   const num = (s, ml) => showScore && s != null ? String(Math.round(s)) : (hasLines ? ml : "–");
   const injCount = (g.inj.home || []).length + (g.inj.away || []).length;
   const spread = g.spread != null ? "Spread " + (g.spread > 0 ? "+" : "") + g.spread + " (home)" : "";
@@ -240,8 +245,8 @@ function gameCard(g) {
     injBlock(g.away, g.inj.away) + injBlock(g.home, g.inj.home) + "</p></details>" : "";
   const pay = hasLines && !g.done && state.stake > 0 ? '<div class="g-pay">' + esc(g.away) + " wins " + money(profit(g.aml, state.stake) || 0) + " · " + esc(g.home) + " wins " + money(profit(g.hml, state.stake) || 0) + " (profit on " + money(state.stake) + ")</div>" : "";
   return '<article class="game"><div class="lg">' + esc(g.league) + "</div>" +
-    '<div class="g-row"><div class="g-team">' + esc(g.away) + '<span class="g-rec">' + esc(g.arec || "") + '</span></div><div class="g-num">' + esc(num(g.as, g.aml)) + "</div></div>" +
-    '<div class="g-row"><div class="g-team">' + esc(g.home) + '<span class="g-rec">' + esc(g.hrec || "") + '</span></div><div class="g-num">' + esc(num(g.hs, g.hml)) + "</div></div>" +
+    '<div class="g-row"><div class="g-team">' + esc(g.away) + '<span class="g-rec">' + esc(g.arec || "") + '</span>' + favTag("away") + '</div><div class="g-num">' + esc(num(g.as, g.aml)) + "</div></div>" +
+    '<div class="g-row"><div class="g-team">' + esc(g.home) + '<span class="g-rec">' + esc(g.hrec || "") + '</span>' + favTag("home") + '</div><div class="g-num">' + esc(num(g.hs, g.hml)) + "</div></div>" +
     '<div class="g-meta"><span>' + meta + "</span><span>" + (hasLines ? esc(g.book || "") + " moneyline" : "No line posted") + "</span></div>" + pay + inj + "</article>";
 }
 function renderGames() {
